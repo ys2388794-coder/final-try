@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>عرض المشاركة</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#000;color:#fff;font-family:Arial,sans-serif;overflow:hidden}
+.header{position:fixed;top:0;left:0;right:0;background:rgba(0,0,0,.8);padding:15px 20px;z-index:100;display:flex;justify-content:space-between;align-items:center}
+.status{background:#27ae60;padding:8px 15px;border-radius:20px;font-weight:700}
+.video-container{display:flex;flex-direction:column;height:100vh;padding-top:70px;gap:20px;padding:20px;box-sizing:border-box}
+.screen-video{flex:1;background:#111;border-radius:15px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.camera-video{width:300px;height:200px;background:#222;border-radius:15px;margin:0 auto;box-shadow:0 10px 30px rgba(0,0,0,.5);align-self:center}
+video{width:100%;height:100%;object-fit:cover}
+@media (max-width:768px){.camera-video{width:200px;height:150px}.video-container{padding:10px;gap:10px}}
+</style>
+</head>
+<body>
+<div class="header">
+    <div>📺 عرض مباشر</div>
+    <div class="status" id="status">جاري الاتصال...</div>
+</div>
+<div class="video-container">
+    <div class="screen-video"><video id="screenVideo" autoplay muted></video></div>
+    <div class="camera-video"><video id="cameraVideo" autoplay muted></video></div>
+</div>
+<script>
+const host = location.host;
+const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+const WS_URL = `${protocol}//${host}`;
+
+const u = new URLSearchParams(location.search);
+const session = u.get('s') || location.pathname.split('/').pop();
+let ws, pc;
+
+document.addEventListener('DOMContentLoaded', init);
+
+async function init(){
+    if(session.length < 5){
+        document.body.innerHTML = '<div style="text-align:center;padding:50px;color:#f00;font-size:2em">❌ رابط خاطئ</div>';
+        return;
+    }
+
+    document.getElementById('status').textContent = '🔄 اتصال...';
+    ws = new WebSocket(`${WS_URL}/ws`);
+
+    ws.onopen = () => {
+        ws.send(JSON.stringify({type:'viewer_join', session}));
+    };
+
+    ws.onmessage = async e => {
+        const d = JSON.parse(e.data);
+        if (d.type === 'host_ready') document.getElementById('status').textContent = '✅ جاهز';
+        if (d.type === 'offer') await handleOffer(d.offer);
+    };
+}
+
+async function handleOffer(o){
+    pc = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+
+    pc.ontrack = e => {
+        const tracks = e.streams[0].getVideoTracks();
+        document.getElementById('screenVideo').srcObject = tracks[0]? new MediaStream([tracks[0]]) : null;
+        document.getElementById('cameraVideo').srcObject = tracks[1]? new MediaStream([tracks[1]]) : null;
+        document.getElementById('status').textContent = '🎥 بث مباشر';
+    };
+
+    pc.onicecandidate = e => {
+        if(e.candidate) ws.send(JSON.stringify({type:'ice-candidate', candidate:e.candidate, session, to:'host'}));
+    };
+
+    await pc.setRemoteDescription(new RTCSessionDescription(o));
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    ws.send(JSON.stringify({type:'answer', answer:pc.localDescription, session, to:'host'}));
+}
+</script>
+</body>
+</html>
